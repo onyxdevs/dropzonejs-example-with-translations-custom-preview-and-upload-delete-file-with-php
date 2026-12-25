@@ -1,128 +1,92 @@
 <?php
-
-
 /**
  * Dropzone PHP file upload/delete
+ *
+ * The browser never decides where a file goes: the extension comes from the list
+ * below, and the name is a long random one that is made here. Only the visitor who
+ * uploaded the file gets to know that name, so nobody else can delete it.
  */
 
-// Check if the request is for deleting or uploading
-$delete_file = 0;
-if ( isset($_POST['delete_file']) ) {
-    $delete_file = $_POST['delete_file'];
+const UPLOAD_DIR = __DIR__ . '/uploads/';
+const MAX_SIZE   = 20 * 1024 * 1024; // The same limit as maxFilesize in scripts.js
+
+// The extensions we accept, and what the content of each one may be
+const TYPES = [
+    'jpg'   => ['image/jpeg'],
+    'jpeg'  => ['image/jpeg'],
+    'png'   => ['image/png'],
+    'gif'   => ['image/gif'],
+    'webp'  => ['image/webp'],
+    'pdf'   => ['application/pdf'],
+    'doc'   => ['application/msword', 'application/CDFV2'],
+    'xls'   => ['application/vnd.ms-excel', 'application/CDFV2'],
+    'ppt'   => ['application/vnd.ms-powerpoint', 'application/CDFV2'],
+    'docx'  => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip'],
+    'xlsx'  => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+    'pptx'  => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'],
+    'odt'   => ['application/vnd.oasis.opendocument.text', 'application/zip'],
+    'pages' => ['application/zip'],
+    'rtf'   => ['text/rtf', 'application/rtf'],
+    'csv'   => ['text/csv', 'text/plain'],
+    'tsv'   => ['text/tab-separated-values', 'text/plain'],
+];
+
+function reply($status, $data)
+{
+    http_response_code($status);
+
+    // scripts.js parses a success itself, Dropzone parses an error and shows it on the file
+    header('Content-Type: ' . ($status < 400 ? 'text/plain' : 'application/json'));
+
+    exit(json_encode($data));
 }
 
-$targetPath = dirname( __FILE__ ) . '/uploads/';
+/* Delete
+-------------------------------------------------- */
+if (isset($_POST['delete_file'])) {
+    $name = $_POST['target_file'] ?? '';
 
-// Check if it's an upload or delete and if there is a file in the form
-if ( !empty($_FILES) && $delete_file == 0 ) {
-
-    // Check if the upload folder is exists
-    if ( file_exists($targetPath) && is_dir($targetPath) ) {
-
-        // Check if we can write in the target directory
-        if ( is_writable($targetPath) ) {
-
-            /**
-             * Start dancing
-             */
-            $tempFile = $_FILES['file']['tmp_name'];
-
-            $targetFile = $targetPath . $_FILES['file']['name'];
-
-            // Check if there is any file with the same name
-            if ( !file_exists($targetFile) ) {
-
-                // Upload the file
-                //move_uploaded_file($tempFile, $targetFile);
-
-                // Be sure that the file has been uploaded
-                /*if ( file_exists($targetFile) ) {
-                    $response = array (
-                        'status'    => 'success',
-                        'info'      => 'Your file has been uploaded successfully.',
-                        'file_link' => $targetFile
-                    );
-                } else {
-                    $response = array (
-                        'status' => 'error',
-                        'info'   => 'Couldn\'t upload the requested file :(, a mysterious error happend.'
-                    );
-                }*/
-                $response = array (
-                    'status' => 'success',
-                    'info'   => 'Just a test, don\'t take it seriously.'
-                );
-
-            } else {
-                // A file with the same name is already here
-                $response = array (
-                    'status'    => 'error',
-                    'info'      => 'A file with the same name is exists.',
-                    'file_link' => $targetFile
-                );
-            }
-
-        } else {
-            $response = array (
-                'status' => 'error',
-                'info'   => 'The specified folder for upload isn\'t writeable.'
-            );
-        }
-    } else {
-        $response = array (
-            'status' => 'error',
-            'info'   => 'No folder to upload to :(, Please create one.'
-        );
+    // Only a name as we make them below, never a path from the browser
+    if (!is_string($name) || !preg_match('/^[0-9a-f]{32}[.][a-z]+$/D', $name) || !is_file(UPLOAD_DIR . $name)) {
+        reply(404, ['error' => "Couldn't find this file :("]);
     }
 
-    // Return the response
-    echo json_encode($response);
-    exit;
+    if (!unlink(UPLOAD_DIR . $name)) {
+        reply(500, ['error' => "We screwed up, the file can't be deleted."]);
+    }
+
+    reply(200, ['status' => 'success', 'info' => 'Successfully deleted.']);
 }
 
+/* Check the upload
+-------------------------------------------------- */
+$file = $_FILES['file'] ?? null;
 
-// Remove file
-if ( $delete_file == 1 ) {
-    if ( ! isset( $_POST['target_file'] ) ) {
-        $response = array (
-            'status' => 'error',
-            'info'   => 'target_file is not valid!'
-        );
-        echo json_encode($response);
-    }
-
-    $file_path = $_POST['target_file'];
-
-    // Check if file is exists
-    if ( file_exists($file_path) ) {
-
-        // Delete the file
-        unlink($file_path);
-
-        // Be sure we deleted the file
-        if ( !file_exists($file_path) ) {
-            $response = array (
-                'status' => 'success',
-                'info'   => 'Successfully Deleted.'
-            );
-        } else {
-            // Check the directory's permissions
-            $response = array (
-                'status' => 'error',
-                'info'   => 'We screwed up, the file can\'t be deleted.'
-            );
-        }
-    } else {
-        // Something weird happend and we lost the file
-        $response = array (
-            'status' => 'error',
-            'info'   => 'Couldn\'t find the requested file :('
-        );
-    }
-
-    // Return the response
-    echo json_encode($response);
-    exit;
+if (!$file || $file['error'] !== UPLOAD_ERR_OK) {
+    reply(400, ['error' => "The file didn't arrive, it may be bigger than the server allows."]);
 }
 
-?>
+if ($file['size'] > MAX_SIZE) {
+    reply(413, ['error' => 'This file is too big.']);
+}
+
+$extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+$content   = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+
+if (!in_array($content, TYPES[$extension] ?? [], true)) {
+    reply(415, ['error' => "You can't upload files of this type."]);
+}
+
+/* Keep it
+-------------------------------------------------- */
+if (!is_writable(UPLOAD_DIR)) {
+    reply(500, ['error' => "The uploads folder is missing or isn't writeable."]);
+}
+
+$name = bin2hex(random_bytes(16)) . '.' . $extension;
+
+if (!move_uploaded_file($file['tmp_name'], UPLOAD_DIR . $name)) {
+    reply(500, ['error' => "Couldn't upload the file :(, a mysterious error happened."]);
+}
+
+reply(200, ['status' => 'success', 'file_link' => $name]);
